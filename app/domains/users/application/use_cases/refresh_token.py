@@ -27,6 +27,9 @@ async def execute(db: AsyncSession, refresh_token: str) -> dict:
     if user_id is None:
         raise credentials_exception
 
+    from app.core.single_session import ensure_current_session
+    await ensure_current_session(db, user_id, payload.get("sid"))
+
     user = await UserRepository.get_by_id(db, user_id)
     if user is None or not user.usr_is_active or user.usr_is_Locked:
         raise HTTPException(
@@ -34,8 +37,11 @@ async def execute(db: AsyncSession, refresh_token: str) -> dict:
             detail="User account is locked or inactive",
         )
 
+    data = {"sub": user.usr_login, "id": user.usr_id}
+    if payload.get("sid"):
+        data["sid"] = payload["sid"]
     access_token = create_access_token(
-        data={"sub": user.usr_login, "id": user.usr_id},
+        data=data,
         expires_delta=timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES),
     )
 

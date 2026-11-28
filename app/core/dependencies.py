@@ -63,6 +63,10 @@ async def get_current_user(
     except JWTError:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
 
+    # Sesión única: si el usuario inició sesión en otro equipo, este token ya no vale
+    from app.core.single_session import ensure_current_session
+    await ensure_current_session(db, user_id, payload.get("sid"))
+
     result = await db.execute(
         select(AppUser)
         .filter(AppUser.usr_id == user_id)

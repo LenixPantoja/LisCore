@@ -28,6 +28,12 @@ async def execute(user_repo: UserRepository, db: AsyncSession, login_data: dict)
 
     token_payload = {"sub": user.usr_login, "id": user.usr_id}
 
+    # Sesión única: la sesión nueva reemplaza a cualquier otra abierta del usuario
+    from app.core.single_session import start_session
+    sid = await start_session(db, user.usr_id)
+    if sid:
+        token_payload["sid"] = sid
+
     access_token = create_access_token(
         data=token_payload,
         expires_delta=timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES),

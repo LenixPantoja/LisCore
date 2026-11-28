@@ -180,7 +180,9 @@ async def get_validation_by_work_group(
       - validated: todas las pruebas del área en ese tubo validadas o impresas
         (las descartadas cuentan como resueltas).
       - pending:   alguna prueba del área en ese tubo todavía sin validar.
-    Sin fechas se usa el día de hoy. Excluye órdenes anuladas.
+    Solo cuentan las pruebas REQUERIDAS del estudio (StudiesTestDetail.is_required);
+    si el estudio no tiene requeridas en la orden, cuentan todas (misma regla que
+    el estado de la orden). Sin fechas se usa el día de hoy. Excluye órdenes anuladas.
     """
     from datetime import timedelta
     from sqlalchemy import text
@@ -208,6 +210,17 @@ async def get_validation_by_work_group(
             JOIN "SampleTypes" st   ON st.st_id = t.samples_type_id
             WHERE o.o_created_at >= :start AND o.o_created_at < :end_excl
               AND o.o_order_state <> 7
+              -- Prueba requerida, o estudio sin pruebas requeridas en la orden
+              AND (
+                EXISTS (SELECT 1 FROM "StudiesTestDetail" d
+                        WHERE d.studies_id = od.od_study_id AND d.tests_id = l.l_test_id
+                          AND d.is_required IS TRUE)
+                OR NOT EXISTS (SELECT 1 FROM "Laboratories" l2
+                               JOIN "StudiesTestDetail" d2
+                                 ON d2.studies_id = od.od_study_id AND d2.tests_id = l2.l_test_id
+                                AND d2.is_required IS TRUE
+                               WHERE l2.l_order_detail_id = od.od_id)
+              )
         ),
         smp AS (
             SELECT o_id, sfx, wg_id,

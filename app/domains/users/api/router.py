@@ -18,6 +18,9 @@ from app.domains.users.application.use_cases import (
 )
 from app.domains.users.infrastructure.repository import UserRepository, PermissionRepository
 from app.domains.users.infrastructure.models import AppUser
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+
+_logout_bearer = HTTPBearer()
 
 router = APIRouter()
 
@@ -156,6 +159,27 @@ async def update_existing_user(
 @router.post("/login", response_model=LoginResponse)
 async def login_for_access_token(form_data: UserLogin, db: AsyncSession = Depends(get_db)):
     return await login_user.execute(UserRepository, db, form_data.model_dump())
+
+
+@router.get("/session/check")
+async def check_session(current_user=Depends(get_current_user)):
+    """Responde 200 si la sesión del token sigue activa; 401 SESSION_REPLACED si no."""
+    return {"active": True}
+
+
+@router.post("/logout")
+async def logout(credentials: HTTPAuthorizationCredentials = Depends(_logout_bearer), db: AsyncSession = Depends(get_db)):
+    """Cierra la sesión activa del usuario (si el token corresponde a ella)."""
+    from jose import jwt, JWTError
+    from app.core.config import settings
+    from app.core.single_session import end_session
+    try:
+        payload = jwt.decode(credentials.credentials, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
+    except JWTError:
+        return {"ok": True}
+    if payload.get("id"):
+        await end_session(db, payload["id"], payload.get("sid"))
+    return {"ok": True}
 
 
 @router.post("/refresh", response_model=RefreshTokenResponse)

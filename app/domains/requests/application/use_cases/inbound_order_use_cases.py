@@ -141,6 +141,11 @@ async def create_order_from_inbound(
         )
         .options(_selectinload(InboundOrderDetail.study))
         .with_for_update()
+        # get_by_id (paso 1) ya cargó estos detalles en la sesión SIN bloqueo;
+        # sin populate_existing, SQLAlchemy conserva esa copia vieja (Pendiente)
+        # aunque el FOR UPDATE haya esperado a que otra solicitud los marcara
+        # como Ejecutados, y la validación de abajo deja pasar el duplicado.
+        .execution_options(populate_existing=True)
     )
     selected_details = result.scalars().all()
 
