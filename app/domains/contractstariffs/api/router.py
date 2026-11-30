@@ -358,6 +358,19 @@ async def get_contract(contract_id: int, db: AsyncSession = Depends(get_db)):
     """
     return await tariff_contracts_use_cases.get_contract_by_id(db, contract_id)
 
+@router.get("/contracts/{contract_id}/consumption",
+            dependencies=[Depends(require_permission("Contracts:GetOne"))])
+async def get_contract_consumption(contract_id: int, db: AsyncSession = Depends(get_db)):
+    """
+    Consumo real del contrato: suma de los valores de tarifa de los estudios
+    de las órdenes no anuladas de la empresa con las tarifas del contrato,
+    dentro de la vigencia de cada vinculación.
+    """
+    from app.domains.contractstariffs.application.use_cases.contract_consumption_use_cases import (
+        get_contract_consumption as _consumption,
+    )
+    return await _consumption(db, contract_id)
+
 @router.post("/contracts/link-tariff", response_model=ContractTariffResponse, status_code=status.HTTP_201_CREATED,
              dependencies=[Depends(require_permission("Contracts:LinkTariff"))])
 async def link_tariff_to_contract(data: LinkTariffToContractRequest, db: AsyncSession = Depends(get_db)):

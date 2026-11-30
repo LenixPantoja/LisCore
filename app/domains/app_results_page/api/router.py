@@ -1,6 +1,6 @@
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Path, Query
+from fastapi import APIRouter, Depends, Path, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
@@ -21,11 +21,13 @@ from app.domains.app_results_page.api.schemas import (
 from app.domains.app_results_page.application.use_cases import (
     auth_use_cases,
     evolution_use_cases,
+    pdf_use_cases,
     results_use_cases,
 )
 from app.domains.app_results_page.domain.models import AppResultsPage
 from app.domains.enterprises.domain.models import Enterprise
 from app.domains.patients.domain.models import Patient
+from app.domains.reports.api.schemas import LaboratoryReportResponse
 
 router = APIRouter(prefix="/app-results-page", tags=["App Results Page"])
 
@@ -122,3 +124,15 @@ async def get_enterprise_patient_evolution(
 ):
     """Gráfico evolutivo de un examen para un paciente de la empresa (sólo órdenes de la empresa)."""
     return await evolution_use_cases.get_enterprise_patient_evolution(db, enterprise, document_number, test_id)
+
+
+@router.get("/orders/{order_id}/pdf", response_model=LaboratoryReportResponse)
+async def get_order_pdf(
+    http_request: Request,
+    order_id: int = Path(..., ge=1),
+    arp_user: AppResultsPage = Depends(get_current_portal_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """PDF de resultados validados de una orden propia (del paciente o de la empresa autenticada)."""
+    renderer_host = http_request.url.hostname or "localhost"
+    return await pdf_use_cases.generate_order_pdf(db, arp_user, order_id, renderer_host)
