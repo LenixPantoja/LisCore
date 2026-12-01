@@ -192,6 +192,7 @@ async def filter_orders(data: OrderFilterRequest, db: AsyncSession = Depends(get
     - Grupos de trabajo (lista de IDs de Work_groups)
     - Estudios (lista de IDs de StudiesLab)
     - Sedes (lista de IDs de sede, Order.o_headquarter_id)
+    - urgent: true = solo urgentes, false = solo normales, sin valor = todas
     - skip / limit: Paginación (limit por defecto 100, máximo 500).
 
     Retorna un resultado paginado (total, skip, limit, items), donde cada
@@ -207,6 +208,7 @@ async def filter_orders(data: OrderFilterRequest, db: AsyncSession = Depends(get
         headquarter_ids=data.headquarter_ids,
         sort_by_headquarter=data.sort_by_headquarter,
         search=data.search,
+        urgent=data.urgent,
         skip=data.skip,
         limit=data.limit,
     )

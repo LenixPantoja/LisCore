@@ -10,7 +10,7 @@ from app.domains.masters.api.schemas import (
     CityResponse, CityPaginatedResponse,
     DocumentTypeResponse, SexTypeResponse,
     AfiliationTypeResponse, RegimeResponse, ServiceResponse, ServicePaginatedResponse, TypeLiabilityResponse, ClassificationResponse,
-    TechniqueCreate, TechniqueUpdate, TechniqueResponse, WorkGroupCreate, WorkGroupUpdate, WorkGroupResponse,
+    TechniqueInput, TechniqueResponse, WorkGroupCreate, WorkGroupUpdate, WorkGroupResponse,
     ReferralLocationCreate, ReferralLocationUpdate, ReferralLocationResponse,
     DiagnosisResponse, DiagnosisPaginatedResponse, SchoolingResponse,
     ValidationNotePaginatedResponse,
@@ -18,10 +18,10 @@ from app.domains.masters.api.schemas import (
 from app.domains.masters.application.use_cases import (
     get_countries, get_departments_by_country, get_cities_by_department, get_document_types,
     get_sex_types, get_afiliation_types, get_regimes, get_services, get_type_liabilities,
-    get_classifications, masters_crud_use_cases as crud
+    get_classifications, masters_crud_use_cases as crud, technique_use_cases as techniques
 )
 from app.domains.masters.infrastructure.repository import MastersRepository
-from app.domains.masters.domain.models import Technique, WorkGroup, ReferralLocation, Diagnosis, Schooling, City
+from app.domains.masters.domain.models import WorkGroup, ReferralLocation, Diagnosis, Schooling, City
 
 router = APIRouter()
 
@@ -126,18 +126,18 @@ async def read_classifications(db: AsyncSession = Depends(get_db)):
 # --- Techniques ---
 @router.post("/techniques", response_model=TechniqueResponse,
              dependencies=[Depends(require_permission("Masters:CreateTechnique"))])
-async def create_technique(data: TechniqueCreate, db: AsyncSession = Depends(get_db)):
-    return await crud.create_item(db, Technique, data.model_dump())
+async def create_technique(data: TechniqueInput, db: AsyncSession = Depends(get_db)):
+    return await techniques.create_technique(db, data.name)
 
 @router.get("/techniques", response_model=List[TechniqueResponse],
             dependencies=[Depends(require_permission("Masters:Read"))])
 async def read_techniques(db: AsyncSession = Depends(get_db)):
-    return await crud.get_items(db, Technique)
+    return await techniques.list_techniques(db)
 
 @router.patch("/techniques/{id}", response_model=TechniqueResponse,
               dependencies=[Depends(require_permission("Masters:UpdateTechnique"))])
-async def update_technique(id: int, data: TechniqueUpdate, db: AsyncSession = Depends(get_db)):
-    return await crud.update_item(db, Technique, id, data.model_dump(exclude_unset=True))
+async def update_technique(id: int, data: TechniqueInput, db: AsyncSession = Depends(get_db)):
+    return await techniques.update_technique(db, id, data.name)
 
 # --- Work Groups ---
 @router.post("/work-groups", response_model=WorkGroupResponse,

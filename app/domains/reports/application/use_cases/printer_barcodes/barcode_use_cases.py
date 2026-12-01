@@ -17,12 +17,13 @@ Logic:
         tests_line      = all study codes from all groups combined.
 """
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import date
 from typing import List, Optional
 import asyncio
 
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -111,26 +112,44 @@ def _order_date_str(order: Order) -> str:
     return ""
 
 
-async def generate_barcode_stickers(
-    db: AsyncSession, order_id: int, study_ids: Optional[List[int]] = None
-) -> dict:
-    # 1. Load order with patient, enterprise and service
-    order_result = await db.execute(
-        select(Order)
-        .filter(Order.o_id == order_id)
-        .options(
-            selectinload(Order.patient).selectinload(Patient.document_type),
-            selectinload(Order.enterprise),
-            selectinload(Order.service),
-        )
-    )
-    order = order_result.scalars().first()
-    if not order:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Orden con ID {order_id} no encontrada.",
-        )
+@dataclass
+class TubeLabel:
+    """Un tubo de la orden con lo que va en su etiqueta."""
+    sample_type: SampleType
+    sufix: int
+    groups: dict[int, dict[str, int]]   # grupo de trabajo -> {código del estudio: etiquetas configuradas}
 
+
+@dataclass
+class OrderLabels:
+    tubes: List[TubeLabel]
+    wg_map: dict[int, WorkGroup]
+    active_codes: set[str]   # estudios sin anular
+
+    def group_name(self, wg_id: int) -> str:
+        wg = self.wg_map.get(wg_id)
+        return (wg.wg_name or "").upper() if wg else f"GRUPO {wg_id}"
+
+    def for_group(self, work_group_id: int) -> List[TubeLabel]:
+        """Solo los tubos de un grupo, con sus estudios sin anular."""
+        found = []
+        for tube in self.tubes:
+            codes = {
+                code: copies for code, copies in tube.groups.get(work_group_id, {}).items()
+                if code in self.active_codes
+            }
+            if codes:
+                found.append(TubeLabel(tube.sample_type, tube.sufix, {work_group_id: codes}))
+        return found
+
+
+async def _load_order_labels(
+    db: AsyncSession, order_id: int, study_ids: Optional[List[int]] = None
+) -> OrderLabels:
+    """
+    Tubos de la orden con sus grupos de trabajo y estudios. De aquí salen tanto las
+    etiquetas como la lista de grupos que se pueden imprimir.
+    """
     # 2. Load tubes (SamplesOrder) with their sample type
     tubes_result = await db.execute(
         select(SamplesOrder)
@@ -147,11 +166,12 @@ async def generate_barcode_stickers(
 
     # 3. Load distinct study IDs in the order
     od_result = await db.execute(
-        select(OrdersDetail.od_study_id)
+        select(OrdersDetail.od_study_id, func.min(func.coalesce(OrdersDetail.od_cancelled, 0)))
         .filter(OrdersDetail.od_order_id == order_id)
-        .distinct()
+        .group_by(OrdersDetail.od_study_id)
     )
-    order_study_ids: List[int] = od_result.scalars().all()
+    cancelled_by_study = {study_id: bool(cancelled) for study_id, cancelled in od_result.all()}
+    order_study_ids: List[int] = list(cancelled_by_study)
 
     if not order_study_ids:
         raise HTTPException(
@@ -214,10 +234,13 @@ async def generate_barcode_stickers(
     # 6. For each study, compute which sample type IDs it covers (from its tests)
     #    study_id → set of sample_type_ids (empty = all tube types)
 
-    # sample_wg_studies[sample_type_id][wg_id] = [study_code, ...]
-    sample_wg_studies: dict[int, dict[int, list[str]]] = defaultdict(
-        lambda: defaultdict(list)
+    # sample_wg_studies[sample_type_id][wg_id] = {study_code: etiquetas configuradas}
+    # La cantidad (StudiesLab / TestsLab.labels_to_print) es la mayor entre el
+    # estudio y sus pruebas en ese tubo.
+    sample_wg_studies: dict[int, dict[int, dict[str, int]]] = defaultdict(
+        lambda: defaultdict(dict)
     )
+    active_codes: set[str] = set()
 
     # Sample type IDs covered by the requested study_ids (if any), used in step 8
     # to restrict which tubes get a sticker without losing the other tests that
@@ -226,13 +249,8 @@ async def generate_barcode_stickers(
     study_target_st_ids: set[int] = set()
 
     # Estudios cuyo tipo de muestra ya no coincide con ningún tubo de la orden
-    orphan_wg_studies: dict[int, list[str]] = defaultdict(list)
+    orphan_wg_studies: dict[int, dict[str, int]] = defaultdict(dict)
     orphan_requested = False
-
-    # Cantidad de etiquetas configurada (StudiesLab / TestsLab.labels_to_print)
-    # por tipo de muestra: se toma la mayor de los estudios y pruebas del tubo.
-    st_copies: dict[int, int] = defaultdict(int)
-    orphan_copies = 0
 
     for study in studies:
         wg_id = study.work_groups_id
@@ -262,10 +280,12 @@ async def generate_barcode_stickers(
         if requested_study_ids is not None and study.id in requested_study_ids:
             study_target_st_ids |= covered_st_ids
 
+        if not cancelled_by_study[study.id]:
+            active_codes.add(code)
+
         for st_id in covered_st_ids:
-            if code not in sample_wg_studies[st_id][wg_id]:
-                sample_wg_studies[st_id][wg_id].append(code)
-            st_copies[st_id] = max(st_copies[st_id], copies_by_st.get(st_id, 0))
+            group = sample_wg_studies[st_id][wg_id]
+            group[code] = max(group.get(code, 0), copies_by_st.get(st_id, 0))
 
         # Estudio sin tubo en la orden: el tipo de muestra de sus pruebas se cambió
         # en Definiciones después de crear la orden (el tubo se creó con el tipo
@@ -276,8 +296,8 @@ async def generate_barcode_stickers(
             for t in tubes if t.sample_type
         }
         if not any(st_to_suffix.get(sid, sid) in tube_suffixes for sid in covered_st_ids):
-            orphan_wg_studies[wg_id].append(code)
-            orphan_copies = max(orphan_copies, *copies_by_st.values())
+            group = orphan_wg_studies[wg_id]
+            group[code] = max(group.get(code, 0), *copies_by_st.values())
             if requested_study_ids is not None and study.id in requested_study_ids:
                 orphan_requested = True
 
@@ -287,7 +307,123 @@ async def generate_barcode_stickers(
             detail="Los estudios seleccionados no tienen pruebas con impresión de código de barras habilitada.",
         )
 
-    # 7. Build patient header data
+    # 7. One entry per tube, with the studies of every sample type sharing its suffix
+    result: List[TubeLabel] = []
+    for tube in tubes:
+        st: SampleType | None = tube.sample_type
+        if not st:
+            continue
+        sufix = st.st_sufix if st.st_sufix is not None else st.st_id
+
+        # Find ALL st_ids that share this suffix, so we can aggregate studies
+        # from all sample types that map to the same physical tube
+        related_st_ids = st_suffix_map.get(sufix, [st.st_id])
+
+        # If specific studies were requested, skip tubes that don't carry any of them —
+        # but keep the full sticker content (all tests on that tube) for the ones that do.
+        # Collect work-group studies from ALL sample type IDs with this suffix
+        combined_wg_studies: dict[int, dict[str, int]] = defaultdict(dict)
+        for st_id in related_st_ids:
+            wg_data = sample_wg_studies.get(st_id, {})
+            for wg_id, codes in wg_data.items():
+                group = combined_wg_studies[wg_id]
+                for c, copies in codes.items():
+                    group[c] = max(group.get(c, 0), copies)
+
+        # Tubo sin estudios + estudios sin tubo (tipo de muestra cambiado después
+        # de crear la orden): esos estudios van en este tubo.
+        uses_orphans = not combined_wg_studies and bool(orphan_wg_studies)
+        if uses_orphans:
+            for wg_id, codes in orphan_wg_studies.items():
+                combined_wg_studies[wg_id].update(codes)
+
+        if requested_study_ids is not None and not (
+            (set(related_st_ids) & study_target_st_ids) or (uses_orphans and orphan_requested)
+        ):
+            continue
+
+        if not combined_wg_studies:
+            # No studies with print_barcode enabled for this tube → skip sticker
+            continue
+
+        # En el orden de impresión de los grupos
+        groups = {
+            wg_id: combined_wg_studies[wg_id]
+            for wg_id in sorted(
+                combined_wg_studies,
+                key=lambda wid: (wg_map[wid].wg_order_of_print or 999) if wid in wg_map else 999,
+            )
+        }
+        result.append(TubeLabel(st, sufix, groups))
+
+    return OrderLabels(result, wg_map, active_codes)
+
+
+async def list_label_work_groups(db: AsyncSession, order_id: int) -> List[dict]:
+    """Grupos de trabajo con etiquetas para imprimir, con sus muestras y estudios sin anular."""
+    labels = await _load_order_labels(db, order_id)
+    items = []
+    for wg_id in dict.fromkeys(wg_id for tube in labels.tubes for wg_id in tube.groups):
+        tubes = labels.for_group(wg_id)
+        if tubes:
+            items.append({
+                "id": wg_id,
+                "name": labels.group_name(wg_id),
+                "samples": list(dict.fromkeys((t.sample_type.st_name or "").upper() for t in tubes)),
+                "studies": list(dict.fromkeys(code for t in tubes for code in t.groups[wg_id])),
+            })
+
+    def print_order(item: dict) -> tuple:
+        wg = labels.wg_map.get(item["id"])
+        return (wg.wg_order_of_print or 999) if wg else 999, item["name"]
+
+    return sorted(items, key=print_order)
+
+
+async def generate_barcode_stickers(
+    db: AsyncSession,
+    order_id: int,
+    study_ids: Optional[List[int]] = None,
+    work_group_id: Optional[int] = None,
+    include_preview: bool = True,
+    order_label_only: bool = False,
+) -> dict:
+    """
+    Con `work_group_id`, cada etiqueta lleva solo ese grupo y sus estudios sin anular.
+    Con `order_label_only`, solo va la etiqueta de la orden, sin las de muestras.
+    Sin `include_preview` no se genera el PDF: las etiquetas no salen a Labelary.
+    """
+    # 1. Load order with patient, enterprise and service
+    order_result = await db.execute(
+        select(Order)
+        .filter(Order.o_id == order_id)
+        .options(
+            selectinload(Order.patient).selectinload(Patient.document_type),
+            selectinload(Order.enterprise),
+            selectinload(Order.service),
+        )
+    )
+    order = order_result.scalars().first()
+    if not order:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Orden con ID {order_id} no encontrada.",
+        )
+
+    # 2-7. Tubes with their work groups and studies (not needed for the order label)
+    tubes: List[TubeLabel] = []
+    if not order_label_only:
+        order_labels = await _load_order_labels(db, order_id, study_ids)
+        tubes = order_labels.tubes
+    if work_group_id is not None and not order_label_only:
+        tubes = order_labels.for_group(work_group_id)
+        if not tubes:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Este grupo de trabajo ya no tiene etiquetas en la orden. Vuelva a abrir la lista.",
+            )
+
+    # Build patient header data
     patient = order.patient
     enterprise = order.enterprise
 
@@ -338,65 +474,20 @@ async def generate_barcode_stickers(
     stickers = []
 
     for tube in tubes:
-        st: SampleType | None = tube.sample_type
-        if not st:
-            continue
-        sample_type_name = (st.st_name or "").upper()
-        sufix = st.st_sufix if st.st_sufix is not None else st.st_id
+        sample_type_name = (tube.sample_type.st_name or "").upper()
+        sufix = tube.sufix
         barcode_value = f"{order.o_number}{sufix}"
         label_number = f"{order.o_number}-{sufix}"
 
-        # Find ALL st_ids that share this suffix, so we can aggregate studies
-        # from all sample types that map to the same physical tube
-        related_st_ids = st_suffix_map.get(sufix, [st.st_id])
-
-        # If specific studies were requested, skip tubes that don't carry any of them —
-        # but keep the full sticker content (all tests on that tube) for the ones that do.
-        # Collect work-group studies from ALL sample type IDs with this suffix
-        combined_wg_studies: dict[int, list[str]] = defaultdict(list)
-        for st_id in related_st_ids:
-            wg_data = sample_wg_studies.get(st_id, {})
-            for wg_id, codes in wg_data.items():
-                for c in codes:
-                    if c not in combined_wg_studies[wg_id]:
-                        combined_wg_studies[wg_id].append(c)
-
-        # Tubo sin estudios + estudios sin tubo (tipo de muestra cambiado después
-        # de crear la orden): esos estudios van en este tubo.
-        uses_orphans = not combined_wg_studies and bool(orphan_wg_studies)
-        if uses_orphans:
-            for wg_id, codes in orphan_wg_studies.items():
-                combined_wg_studies[wg_id].extend(codes)
-
-        if requested_study_ids is not None and not (
-            (set(related_st_ids) & study_target_st_ids) or (uses_orphans and orphan_requested)
-        ):
-            continue
-
-        if not combined_wg_studies:
-            # No studies with print_barcode enabled for this tube → skip sticker
-            continue
-
         # Etiquetas configuradas para este tubo (0 = usar la cantidad general)
-        tube_copies = max((st_copies.get(sid, 0) for sid in related_st_ids), default=0)
-        if uses_orphans:
-            tube_copies = max(tube_copies, orphan_copies)
-
-        # Sort work groups by wg_order_of_print
-        sorted_wg_ids = sorted(
-            combined_wg_studies.keys(),
-            key=lambda wid: (
-                (wg_map[wid].wg_order_of_print or 999)
-                if wid in wg_map else 999
-            ),
-        )
+        tube_copies = max((n for codes in tube.groups.values() for n in codes.values()), default=0)
+        sorted_wg_ids = list(tube.groups)
 
         if len(sorted_wg_ids) == 1:
             # Single work group → generate sticker with full name (no abbreviation)
             wg_id = sorted_wg_ids[0]
-            wg: WorkGroup | None = wg_map.get(wg_id)
-            wg_name = (wg.wg_name or "").upper() if wg else f"GRUPO {wg_id}"
-            codes = combined_wg_studies[wg_id]
+            wg_name = order_labels.group_name(wg_id)
+            codes = tube.groups[wg_id]
             tests_line = "-" + "-".join(codes)
 
             stickers.append({
@@ -420,10 +511,10 @@ async def generate_barcode_stickers(
             wg_name_parts: list[str] = []
             all_codes: list[str] = []
             for wg_id in sorted_wg_ids:
-                wg: WorkGroup | None = wg_map.get(wg_id)
+                wg: WorkGroup | None = order_labels.wg_map.get(wg_id)
                 wg_full_name = (wg.wg_name or "").upper() if wg else f"GRP{wg_id}"
                 wg_name_parts.append(wg_full_name[:5])
-                all_codes.extend(combined_wg_studies[wg_id])
+                all_codes.extend(tube.groups[wg_id])
 
             combined_wg_name = "-".join(wg_name_parts)
             tests_line = "-" + "-".join(all_codes)
@@ -444,7 +535,7 @@ async def generate_barcode_stickers(
                 "copies": tube_copies,
             })
 
-    if not stickers:
+    if not stickers and not order_label_only:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="No se pudieron generar stickers. Verifique que los estudios "
@@ -453,20 +544,27 @@ async def generate_barcode_stickers(
 
     # 9. Etiquetas a imprimir: stickers de muestras y, al final, la etiqueta
     #    de la orden (solo si su plantilla 'ORDEN' está activa y se imprime la
-    #    orden completa: si se pidieron estudios puntuales, solo van los de
+    #    orden completa: si se pidieron estudios o un grupo, solo van los de
     #    muestras). Cada una se repite según barcodes.number_labels_print; las
     #    de muestras, la mayor entre esa cantidad general y la configurada en
     #    los estudios/pruebas del tubo (labels_to_print).
-    muestra_tpl = await BarcodeRepository.get_active(db, LABEL_TYPE_MUESTRA)
-    labels = [
-        (build_zpl(s, muestra_tpl.zpl), max(muestra_tpl.copies, s.get("copies", 0)))
-        for s in stickers
-    ]
+    labels: List[tuple[str, int]] = []
+    if not order_label_only:
+        muestra_tpl = await BarcodeRepository.get_active(db, LABEL_TYPE_MUESTRA)
+        labels = [
+            (build_zpl(s, muestra_tpl.zpl), max(muestra_tpl.copies, s.get("copies", 0)))
+            for s in stickers
+        ]
 
     orden_tpl = (
         await BarcodeRepository.find_active(db, LABEL_TYPE_ORDEN)
-        if requested_study_ids is None else None
+        if order_label_only or (not study_ids and work_group_id is None) else None
     )
+    if order_label_only and orden_tpl is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="La etiqueta de la orden no está activa. Comuníquese con el administrador del sistema.",
+        )
     if orden_tpl is not None:
         order_label = build_order_label_zpl({
             "nombre_sede": hq_name,
@@ -479,8 +577,11 @@ async def generate_barcode_stickers(
         }, orden_tpl.zpl)
         labels.append((order_label, orden_tpl.copies))
 
-    # 10. Build PDF via Labelary and return
-    pdf_bytes, zpl_list = await asyncio.to_thread(build_labels_result, labels)
+    # 10. Build PDF via Labelary (only if requested) and return
+    if include_preview:
+        pdf_bytes, zpl_list = await asyncio.to_thread(build_labels_result, labels)
+    else:
+        pdf_bytes, zpl_list = b"", [zpl for zpl, copies in labels for _ in range(copies)]
     b64 = pdf_to_base64(pdf_bytes)
 
     filename = f"stickers_{order.o_number}_{identification.replace(' ', '_')}.pdf"

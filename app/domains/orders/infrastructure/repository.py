@@ -213,13 +213,17 @@ class OrderRepository:
         headquarter_ids: Optional[list[int]] = None,
         sort_by_headquarter: bool = False,
         search: Optional[str] = None,
+        urgent: Optional[bool] = None,
         skip: int = 0,
         limit: int = 100,
-    ) -> Tuple[Sequence[Order], int]:
+    ) -> Tuple[Sequence[Order], int, int]:
         """
         Filtra órdenes por fecha/hora (o_created_at), estado, grupo de trabajo,
         estudios y sede. Retorna una lista plana de Order con patient cargado,
-        paginada, junto con el total de resultados que coinciden con el filtro.
+        paginada, junto con el total de urgentes y el de normales que coinciden
+        con el filtro. Con `urgent`, la lista trae solo las urgentes
+        (o_priority > 0: urgente y muy urgente) o solo las normales; los
+        totales siempre son de ambas.
         La relación con OrdersDetail → StudiesLab se usa para filtrar por
         work_group_ids y study_ids. headquarter_ids filtra directo por
         Order.o_headquarter_id (sede en la que se ingresó la orden).
@@ -282,8 +286,16 @@ class OrderRepository:
             query = query.distinct()
 
         # Conteo total antes de paginar
-        count_stmt = select(func.count()).select_from(query.subquery())
-        total = (await db.execute(count_stmt)).scalar() or 0
+        matches = query.subquery()
+        count_stmt = select(
+            func.count(),
+            func.count().filter(matches.c.o_priority > 0),
+        ).select_from(matches)
+        total, urgent_total = (await db.execute(count_stmt)).one()
+
+        if urgent is not None:
+            is_urgent = func.coalesce(Order.o_priority, 0) > 0
+            query = query.filter(is_urgent if urgent else ~is_urgent)
 
         if sort_by_headquarter:
             # Agrupado por sede y, dentro de cada sede, del primer al último consecutivo
@@ -297,7 +309,7 @@ class OrderRepository:
         query = query.offset(skip).limit(limit)
 
         result = await db.execute(query)
-        return list(result.scalars().all()), total
+        return list(result.scalars().all()), urgent_total, total - urgent_total
 
     @staticmethod
     async def cancel_studies(

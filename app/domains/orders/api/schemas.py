@@ -600,6 +600,10 @@ class OrderFilterRequest(BaseModel):
         max_length=100,
         description="Busca en todas las páginas por número de orden, documento o nombre del paciente.",
     )
+    urgent: Optional[bool] = Field(
+        None,
+        description="true: solo urgentes (prioridad mayor que 0). false: solo normales. Sin valor: todas.",
+    )
     skip: int = Field(0, ge=0)
     limit: int = Field(100, ge=1, le=500)
 
@@ -649,6 +653,8 @@ class OrderFilterItemResponse(BaseModel):
 
 class OrderFilterPaginatedResponse(BaseModel):
     total: int
+    urgent_total: int   # urgentes y normales que cumplen el filtro, sin importar `urgent`
+    normal_total: int
     skip: int
     limit: int
     items: List[OrderFilterItemResponse]

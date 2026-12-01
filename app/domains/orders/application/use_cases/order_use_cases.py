@@ -1323,6 +1323,7 @@ async def filter_orders(
     headquarter_ids: Optional[list[int]] = None,
     sort_by_headquarter: bool = False,
     search: Optional[str] = None,
+    urgent: Optional[bool] = None,
     skip: int = 0,
     limit: int = 100,
 ) -> dict:
@@ -1331,7 +1332,7 @@ async def filter_orders(
     con los campos especificados: o_id, o_number, pt_name, pt_number_document,
     o_priority.
     """
-    orders, total = await OrderRepository.get_filtered_orders(
+    orders, urgent_total, normal_total = await OrderRepository.get_filtered_orders(
         db,
         start_date=start_date,
         end_date=end_date,
@@ -1341,6 +1342,7 @@ async def filter_orders(
         headquarter_ids=headquarter_ids,
         sort_by_headquarter=sort_by_headquarter,
         search=search,
+        urgent=urgent,
         skip=skip,
         limit=limit,
     )
@@ -1370,4 +1372,12 @@ async def filter_orders(
             "o_hq_consecutive": order.o_hq_consecutive,
         })
 
-    return {"total": total, "skip": skip, "limit": limit, "items": result}
+    # total: las de la lista (todas, solo urgentes o solo normales)
+    if urgent is None:
+        total = urgent_total + normal_total
+    else:
+        total = urgent_total if urgent else normal_total
+    return {
+        "total": total, "urgent_total": urgent_total, "normal_total": normal_total,
+        "skip": skip, "limit": limit, "items": result,
+    }

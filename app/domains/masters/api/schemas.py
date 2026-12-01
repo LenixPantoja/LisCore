@@ -1,5 +1,5 @@
-from pydantic import BaseModel
-from typing import Optional, List
+from pydantic import AfterValidator, BaseModel, Field
+from typing import Annotated, Optional, List
 from datetime import date, datetime
 
 class CountryBase(BaseModel):
@@ -95,17 +95,19 @@ class SchoolingResponse(BaseModel):
         from_attributes = True
 
 # --- Techniques ---
-class TechniqueBase(BaseModel):
-    name: str
+def _clean_technique_name(value: str) -> str:
+    name = " ".join(value.split())
+    if not name:
+        raise ValueError("Ingrese el nombre de la técnica o método.")
+    return name
 
-class TechniqueCreate(TechniqueBase):
-    pass
+class TechniqueInput(BaseModel):
+    name: Annotated[str, Field(max_length=255), AfterValidator(_clean_technique_name)]
 
-class TechniqueUpdate(BaseModel):
-    name: Optional[str] = None
-
-class TechniqueResponse(TechniqueBase):
+class TechniqueResponse(BaseModel):
     id: int
+    name: str
+    tests_count: int   # pruebas que la usan
     created_at: Optional[date] = None
     updated_at: Optional[date] = None
     class Config:
