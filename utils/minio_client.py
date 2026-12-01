@@ -237,3 +237,42 @@ def build_annexed_object_name(order_number: str, ar_id: int, original_filename: 
     name_part = original_filename.rsplit(".", 1)[0] if "." in original_filename else original_filename
     safe_name = "".join(c for c in name_part if c.isalnum() or c in "._- ")[:30]
     return f"ANNEX_{order_number}_{ar_id}_{ts}_{safe_name}.pdf"
+
+
+def upload_document(file_data: bytes, object_name: str) -> str:
+    """
+    Sube un PDF al bucket de documentos de las órdenes (lo crea si no existe).
+    Lanza una excepción si la subida falla.
+    """
+    client = get_minio_client()
+    bucket = settings.MINIO_DOCUMENTS_BUCKET
+    if not client.bucket_exists(bucket):
+        try:
+            client.make_bucket(bucket)
+        except S3Error as exc:
+            # Otro proceso pudo crearlo al mismo tiempo
+            if exc.code not in ("BucketAlreadyOwnedByYou", "BucketAlreadyExists"):
+                raise
+    client.put_object(
+        bucket,
+        object_name,
+        io.BytesIO(file_data),
+        length=len(file_data),
+        content_type="application/pdf",
+    )
+    return object_name
+
+
+def download_document(object_name: str) -> bytes:
+    """Descarga un PDF del bucket de documentos. Lanza una excepción si falla."""
+    response = get_minio_client().get_object(settings.MINIO_DOCUMENTS_BUCKET, object_name)
+    try:
+        return response.read()
+    finally:
+        response.close()
+        response.release_conn()
+
+
+def remove_document(object_name: str) -> None:
+    """Elimina un PDF del bucket de documentos. Lanza una excepción si falla."""
+    get_minio_client().remove_object(settings.MINIO_DOCUMENTS_BUCKET, object_name)

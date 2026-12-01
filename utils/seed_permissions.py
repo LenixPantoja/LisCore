@@ -12,7 +12,10 @@ import sys
 import os
 
 # Ensure project root is in sys.path so 'app' package is importable
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, _ROOT)
+# Settings reads .env from the current folder: the script can be run from anywhere
+os.chdir(_ROOT)
 
 import asyncio
 from sqlalchemy import text
@@ -241,6 +244,15 @@ _PERMISSIONS = [
     {"p_name": "Medics:Create", "p_description": "Crear médicos", "p_module": "Medics"},
     {"p_name": "Medics:Update", "p_description": "Editar médicos", "p_module": "Medics"},
     {"p_name": "Medics:Delete", "p_description": "Eliminar médicos", "p_module": "Medics"},
+
+    # ── Documents (documentos para firma) ──────────────────────────────────
+    {"p_name": "Documents:List",       "p_description": "Ver el maestro de documentos",                     "p_module": "Documents"},
+    {"p_name": "Documents:Create",     "p_description": "Crear documentos",                                 "p_module": "Documents"},
+    {"p_name": "Documents:Update",     "p_description": "Editar, activar o inactivar documentos",           "p_module": "Documents"},
+    {"p_name": "Documents:Delete",     "p_description": "Eliminar documentos sin órdenes asociadas",        "p_module": "Documents"},
+    {"p_name": "OrderDocuments:List",  "p_description": "Ver los documentos de una orden",                  "p_module": "Documents"},
+    {"p_name": "OrderDocuments:Sign",  "p_description": "Tomar la firma de los documentos de una orden",    "p_module": "Documents"},
+    {"p_name": "OrderDocuments:Annul", "p_description": "Anular la firma de los documentos de una orden",   "p_module": "Documents"},
 ]
 
 
