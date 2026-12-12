@@ -423,6 +423,8 @@ class StudyWithLabsResponse(BaseModel):
     study_value: Optional[Any] = None
     od_cancelled: int = 0
     study_state: Optional[str] = None
+    compromiso_entrega: Optional[int] = None
+    fecha_compromiso: Optional[date] = None   # None: anulado, descartado o sin días definidos
     laboratories: List["SlimLaboratoryResponse"] = []
 
 
@@ -506,6 +508,7 @@ class OrderFullDetailsResponse(BaseModel):
     order: OrderSummaryForFullResponse
     patient: PatientResponse
     headquarter: Optional[HeadquarterBasicResponse] = None
+    fecha_compromiso: Optional[date] = None   # la del estudio que más tarda
     studies: List[StudyWithLabsResponse] = []
     samples: List[SamplesOrderResponse]
     invoice: Optional[InvoiceSummaryResponse] = None
@@ -543,7 +546,16 @@ class OrderEditRequest(BaseModel):
     o_note: Optional[str] = None
     o_tariff_id: Optional[int] = None
     o_medic_id: Optional[int] = None  # cambiar el médico de la orden (Medics.med_id)
+    # Contacto para enviar resultados de esta orden; vacío lo borra
+    o_pat_num_whatsapp: Optional[str] = Field(default=None, max_length=255)
+    o_pat_mail: Optional[str] = Field(default=None, max_length=255)
     studies: Optional[List[int]] = None  # IDs de estudios a agregar
+
+    @field_validator("o_pat_num_whatsapp", "o_pat_mail", mode="before")
+    @classmethod
+    def _strip_contact(cls, v):
+        # Texto libre, como al crear la orden (puede ser "NA", "notiene", etc.)
+        return v.strip() if isinstance(v, str) else v
 
 
 class OrderEditResponse(BaseModel):

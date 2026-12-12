@@ -33,6 +33,7 @@ class StudieWithTariffValueResponse(BaseModel):
     order_of_print: Optional[int] = None
     referral_location_id: Optional[int] = None
     work_groups_id: Optional[int] = None
+    compromiso_entrega: Optional[int] = None
     td_value: float
     td_id: int
 

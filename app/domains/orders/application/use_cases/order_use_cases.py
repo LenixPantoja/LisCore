@@ -28,6 +28,7 @@ from app.domains.orders.domain.constants import (
     ORDER_DETAIL_STATE_INGRESADO,
 )
 from app.domains.laboratories.domain.constants import LABORATORY_STATE_SIN_RESULTADOS, LABORATORY_STATE_CON_RESULTADOS
+from app.domains.orders.domain.commitment import study_commitment_dates
 from app.domains.orders.domain.order_state_logic import compute_study_state
 from app.domains.samples.domain.models import SamplesOrder
 from app.domains.samples.domain.constants import SAMPLE_ORDER_STATE_NO_INGRESADA
@@ -725,6 +726,7 @@ async def get_full_order_details_by_id(db: AsyncSession, o_id: int):
     unique_study_ids_in_order: list[int] = []
 
     # Pre-populate study_map from all OrdersDetails ordered by study order_of_print
+    commitment_dates = study_commitment_dates(order)
     seen_od_study_ids: set[int] = set()
     sorted_details = sorted(
         order.details,
@@ -742,6 +744,8 @@ async def get_full_order_details_by_id(db: AsyncSession, o_id: int):
                 "study_code": study.code if study else None,
                 "study_value": study_invoice_value.get(study_id),
                 "od_cancelled": od_cancelled,
+                "compromiso_entrega": study.compromiso_entrega if study else None,
+                "fecha_compromiso": commitment_dates.get(study_id),
                 "laboratories": [],
             }
             study_order.append(study_id)
@@ -796,6 +800,7 @@ async def get_full_order_details_by_id(db: AsyncSession, o_id: int):
         "order": order,
         "patient": order.patient,
         "headquarter": headquarter,
+        "fecha_compromiso": max(commitment_dates.values(), default=None),
         "studies": [study_map[sid] for sid in study_order],
         "samples": samples,
         "invoice": invoice_summary if invoice_summary else None,
@@ -807,7 +812,8 @@ async def edit_order(db: AsyncSession, o_id: int, data: dict, user_id: int | Non
     Edita los campos permitidos de una orden y/o agrega nuevos estudios.
 
     - Actualiza: o_enterprise_id, o_diagnoses_id, o_service_id, o_autorizacion,
-      o_pregnated, o_week_pregnated, o_priority, o_scholarity, o_note, o_tariff_id.
+      o_pregnated, o_week_pregnated, o_priority, o_scholarity, o_note, o_tariff_id,
+      o_medic_id y el contacto para resultados (o_pat_num_whatsapp, o_pat_mail).
     - Si se envían estudios, valida que cada estudio exista en la tarifa vigente
       (o_tariff_id del request o el de la orden en BD). Los estudios ya presentes
       en la orden se omiten sin error.
@@ -855,6 +861,20 @@ async def edit_order(db: AsyncSession, o_id: int, data: dict, user_id: int | Non
                 setattr(order, field, data[field])
                 updated_fields.append(field)
 
+        # 2a. Contacto para envío de resultados: se puede borrar (vacío -> NULL) y
+        # solo queda en la traza si cambió
+        contact_labels = {"o_pat_num_whatsapp": "Celular WhatsApp", "o_pat_mail": "Correo"}
+        contact_changes: list[str] = []
+        for field, label in contact_labels.items():
+            if field not in data or data[field] is None:
+                continue
+            new_val = data[field] or None
+            old_val = getattr(order, field, None)
+            if (old_val or "").strip() != (new_val or ""):
+                setattr(order, field, new_val)
+                updated_fields.append(field)
+                contact_changes.append(f"{label}: {old_val or 'Sin dato'} → {new_val or 'Sin dato'}")
+
         # 2b. Cambio de médico (solo si llega uno distinto al actual)
         medic_change: Optional[tuple[str, str]] = None
         new_medic_id = data.get("o_medic_id")
@@ -876,12 +896,13 @@ async def edit_order(db: AsyncSession, o_id: int, data: dict, user_id: int | Non
         # --- Build diff description ---
         diff_parts: list[str] = []
         for field in updated_fields:
-            if field == "o_medic_id":
-                continue  # el cambio de médico se registra aparte, con nombres
+            if field in ("o_medic_id", *contact_labels):
+                continue  # se registran aparte (médico con nombres, contacto solo si cambió)
             label = field_labels.get(field, field)
             old_val = before_snapshot.get(field)
             new_val = data[field]
             diff_parts.append(f"{label}: {old_val} → {new_val}")
+        diff_parts.extend(contact_changes)
 
         await db.flush()
 

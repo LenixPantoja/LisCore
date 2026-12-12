@@ -126,8 +126,8 @@ cd
 
 
 Fatima
-scp -r dist root@169.58.134.253:~/liscorePabon/Front/
 scp lis_core_api_prod.tar root@169.58.134.253:~/liscorePabon/Backend/
+scp -r dist root@169.58.134.253:~/liscorePabon/Front/
 
 # 4. Verificar el tamaño del archivo
 dir lis_core_api_prod.tar

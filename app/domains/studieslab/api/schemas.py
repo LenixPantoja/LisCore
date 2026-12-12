@@ -22,6 +22,10 @@ class StudiesLabBase(BaseModel):
     external_lab_id: Optional[int] = None
     active: Optional[bool] = True
     labels_to_print: Optional[int] = Field(default=None, ge=1, le=20)
+    compromiso_entrega: Optional[int] = Field(
+        default=None, ge=0, le=365,
+        description="Días para entregar el resultado. 0: el mismo día. null: sin compromiso definido",
+    )
 
 
 class StudiesLabCreate(StudiesLabBase):
@@ -38,6 +42,10 @@ class StudiesLabUpdate(BaseModel):
     external_lab_id: Optional[int] = None
     active: Optional[bool] = None
     labels_to_print: Optional[int] = Field(default=None, ge=1, le=20)
+    compromiso_entrega: Optional[int] = Field(
+        default=None, ge=0, le=365,
+        description="Días para entregar el resultado. 0: el mismo día. null: sin compromiso definido",
+    )
 
 
 # --- Work Group ---

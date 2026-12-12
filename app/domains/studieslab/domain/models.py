@@ -36,6 +36,8 @@ class StudiesLab(Base):
     active = Column(Boolean, default=True)
     # Etiquetas a imprimir del tubo de este estudio (None = cantidad general)
     labels_to_print = Column(Integer, nullable=True)
+    # Días para entregar el resultado (0 = el mismo día, None = sin compromiso definido)
+    compromiso_entrega = Column(Integer, nullable=True)
 
     # Relaciones con Masters utilizando los modelos definidos anteriormente
     referral_location = relationship("ReferralLocation", foreign_keys=[referral_location_id])

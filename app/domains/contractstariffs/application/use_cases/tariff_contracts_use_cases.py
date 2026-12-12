@@ -68,6 +68,7 @@ async def get_tariff_studies_by_enterprise(
             "order_of_print": study.order_of_print,
             "referral_location_id": study.referral_location_id,
             "work_groups_id": study.work_groups_id,
+            "compromiso_entrega": study.compromiso_entrega,
             "td_value": float(detail.td_value),
             "td_id": detail.td_id
         })
