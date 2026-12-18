@@ -1227,11 +1227,14 @@ async def get_grafico_evolutivo(
             result_text=result_text,
         )
 
-        # Fecha del resultado: preferir l_date_transmited, luego l_created_at
+        # Fecha de la orden (ingreso), no la de transmisión: la del analizador
+        # puede venir errada y dejar el punto en un día distinto al de la orden
         from datetime import datetime as dt
-        fecha = lab.l_date_transmited or lab.l_created_at
+        fecha = order.o_created_at
         if fecha is None and order.o_date:
             fecha = dt.combine(order.o_date, dt.min.time())
+        if fecha is None:
+            fecha = lab.l_created_at
 
         historico.append({
             "fecha": fecha,
